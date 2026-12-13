@@ -107,7 +107,10 @@ pub async fn serve() -> io::Result<()> {
             let _ = timeout(DEADLINE, handle(&mut pipe)).await;
         }
         // Client may have closed its end before disconnect; still reset the server.
-        pipe.disconnect()?;
+        if let Err(err) = pipe.disconnect() {
+            // ERROR_PIPE_NOT_CONNECTED: the client already disconnected.
+            if err.raw_os_error() != Some(233) { return Err(err); }
+        }
     }
 }
 
@@ -115,7 +118,18 @@ pub async fn request(method: &str) -> io::Result<Response> {
     let id = session()?;
     let path = endpoint(id, &user_sid()?);
     // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION: never permit impersonation.
-    let mut pipe = ClientOptions::new().security_qos_flags(0x0011_0000).open(path)?;
+    let mut pipe = timeout(DEADLINE, async {
+        loop {
+            match ClientOptions::new().security_qos_flags(0x0011_0000).open(&path) {
+                Ok(pipe) => break Ok(pipe),
+                // ERROR_PIPE_BUSY: the previous connection may still be resetting.
+                Err(err) if err.raw_os_error() == Some(231) => {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                Err(err) => break Err(err),
+            }
+        }
+    }).await.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "IPC connect deadline exceeded"))??;
     let mut peer = u32::MAX;
     if unsafe { GetNamedPipeServerSessionId(pipe.as_raw_handle().cast(), &mut peer) } == 0 || peer != id {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "unexpected server session"));
