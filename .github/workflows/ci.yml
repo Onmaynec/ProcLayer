@@ -48,3 +48,110 @@ jobs:
           } finally {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
+  native-lab:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure native tests
+        run: cmake -S native/lab -B build/native-lab -A x64
+      - name: Compile mod with Windows SDK and stub Windhawk API
+        run: cmake --build build/native-lab --config Release
+      - name: Test compatibility and shortcut predicates
+        run: ctest --test-dir build/native-lab -C Release --output-on-failure
+      - name: Parse profile discovery script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'scripts/Get-TaskManagerProfile.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count) { throw ($errors | Out-String) }
+      - name: Build Rust agent for native interoperability
+        run: cargo build --workspace --release
+      - name: Native client against real Rust agent
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD 'target\release\proclayer.exe'
+          $client = Join-Path $PWD 'build\native-lab\Release\native_lab_tests.exe'
+          function Assert-Native($state) {
+            & $client --ipc $state
+            if ($LASTEXITCODE -ne 0) { throw "Native IPC expected $state" }
+          }
+          Assert-Native offline
+          for ($cycle = 0; $cycle -lt 2; $cycle++) {
+            $p = Start-Process -FilePath $exe -ArgumentList 'agent','run' -PassThru
+            try {
+              $ready = $false
+              for ($i = 0; $i -lt 30; $i++) {
+                & $client --ipc online
+                if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+                Start-Sleep -Milliseconds 200
+              }
+              if (-not $ready) { throw 'Native client failed to connect' }
+              Start-Sleep -Milliseconds 100
+              Assert-Native online
+            } finally {
+              if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+              $p.WaitForExit()
+            }
+            Assert-Native offline
+          }
+      - name: Recovery gate and script syntax
+        shell: pwsh
+        run: |
+          Get-ChildItem scripts/*.ps1 | ForEach-Object {
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+          $client = Join-Path $PWD 'build\native-lab\Release\native_lab_tests.exe'
+          $key = 'HKCU:\Software\ProcLayer\Lab'
+          function Assert-Gate($state) {
+            & $client --gate $state
+            if ($LASTEXITCODE -ne 0) { throw "Gate expected $state" }
+          }
+          try {
+            Assert-Gate disabled
+            New-Item -Path $key -Force | Out-Null
+            New-ItemProperty -LiteralPath $key -Name EnableFoundationRc1 -PropertyType String -Value '1' -Force | Out-Null
+            Assert-Gate disabled
+            New-ItemProperty -LiteralPath $key -Name EnableFoundationRc1 -PropertyType DWord -Value 1 -Force | Out-Null
+            Assert-Gate enabled
+            & .\scripts\Manage-ProcLayerLab.ps1 -Action SafeMode
+            Assert-Gate disabled
+          } finally {
+            Remove-ItemProperty -LiteralPath $key -Name EnableFoundationRc1 -ErrorAction SilentlyContinue
+          }
+      - name: Foundation package and source installer smoke
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD 'target\release\proclayer.exe'
+          $summary = (& $exe process summary --json | ConvertFrom-Json)
+          if ($LASTEXITCODE -ne 0 -or $summary.processes -le 0 -or $summary.processes -ne ($summary.known_creation_times + $summary.unknown_creation_times)) { throw 'Invalid process summary' }
+          '5' | & $exe menu
+          if ($LASTEXITCODE -ne 0) { throw 'Interactive menu failed' }
+          $zip = & .\scripts\New-ProcLayerPackage.ps1
+          $dest = Join-Path $env:RUNNER_TEMP 'ProcLayer-RC1-extracted'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dest
+          $manifest = Get-Content -LiteralPath (Join-Path $dest 'manifest.json') -Raw | ConvertFrom-Json
+          foreach ($file in $manifest.files) {
+            $actual = (Get-FileHash -LiteralPath (Join-Path $dest $file.path) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -cne $file.sha256) { throw "Hash mismatch: $($file.path)" }
+          }
+          & (Join-Path $dest 'proclayer.exe') version
+          if ($LASTEXITCODE -ne 0) { throw 'Extracted executable failed' }
+          & .\scripts\Install-ProcLayer.ps1 -Action Install
+          $status = & .\scripts\Install-ProcLayer.ps1 -Action Status | ConvertFrom-Json
+          if (-not $status.exists) { throw 'Install failed' }
+          $unrelated = Join-Path $status.path 'keep-me.txt'
+          Set-Content -LiteralPath $unrelated -Value 'preserve'
+          & .\scripts\Install-ProcLayer.ps1 -Action Uninstall
+          if (-not (Test-Path -LiteralPath $unrelated) -or (Test-Path -LiteralPath (Join-Path $status.path 'proclayer.exe'))) { throw 'Uninstall failed' }
+          Remove-Item -LiteralPath $unrelated
+          [IO.Directory]::Delete($status.path, $false)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProcLayer-0.1.0-rc.1-windows-x64
+          path: |
+            out/ProcLayer-0.1.0-rc.1-windows-x64.zip
+            out/ProcLayer-0.1.0-rc.1-windows-x64.zip.sha256
+          if-no-files-found: error

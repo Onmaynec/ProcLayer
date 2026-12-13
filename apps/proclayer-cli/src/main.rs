@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use std::{io, process::ExitCode};
+use std::{io::{self, Write}, process::ExitCode};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -10,7 +10,33 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> io::Result<()> {
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["menu"] { return menu().await; }
+    run_command(args).await
+}
+
+async fn menu() -> io::Result<()> {
+    loop {
+        println!("\nProcLayer {} | Foundation\n1. Process summary\n2. Process list\n3. Core diagnostic\n4. Agent status\n5. Exit", env!("CARGO_PKG_VERSION"));
+        print!("> ");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        if io::stdin().read_line(&mut line)? == 0 { return Ok(()); }
+        let words: &[&str] = match line.trim() {
+            "1" => &["process", "summary"],
+            "2" => &["process", "list"],
+            "3" => &["doctor"],
+            "4" => &["status"],
+            "5" | "q" | "exit" => return Ok(()),
+            _ => { eprintln!("Unknown choice"); continue; }
+        };
+        if let Err(e) = run_command(words.iter().map(|s| s.to_string()).collect()).await {
+            eprintln!("ProcLayer: {e}");
+        }
+    }
+}
+
+async fn run_command(mut args: Vec<String>) -> io::Result<()> {
     let json = args.iter().any(|v| v == "--json");
     args.retain(|v| v != "--json");
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -18,6 +44,15 @@ async fn run() -> io::Result<()> {
         ["version"] | ["--version"] => {
             if json { println!("{}", serde_json::json!({"version":env!("CARGO_PKG_VERSION")})); }
             else { println!("ProcLayer {}", env!("CARGO_PKG_VERSION")); }
+        }
+        ["process", "summary"] => {
+            let rows = proclayer_core::list_processes()?;
+            let s = proclayer_core::summarize(&rows);
+            if json { println!("{}", serde_json::to_string_pretty(&s).map_err(io::Error::other)?); }
+            else {
+                println!("Processes: {} | Threads (snapshot): {} | Known creation times: {} | Unknown: {}",
+                    s.processes, s.threads_hint, s.known_creation_times, s.unknown_creation_times);
+            }
         }
         ["process", "list"] => {
             let processes = proclayer_core::list_processes()?;
@@ -55,12 +90,13 @@ async fn run() -> io::Result<()> {
                 if json { println!("{}", serde_json::to_string_pretty(&reply).map_err(io::Error::other)?); }
                 else { println!("Agent {}: {}", reply.version, reply.message); }
                 if !reply.ok { return Err(io::Error::other(reply.message)); }
+                if reply.version != env!("CARGO_PKG_VERSION") { return Err(io::Error::other("agent release mismatch")); }
             }
             #[cfg(not(windows))]
             return Err(io::Error::new(io::ErrorKind::Unsupported, "Windows is required"));
         }
         [] | ["help"] | ["--help"] | ["-h"] => {
-            println!("ProcLayer {}\n  version [--json]\n  doctor\n  process list [--json]\n  agent run\n  status [--json]\n  ping [--json]", env!("CARGO_PKG_VERSION"));
+            println!("ProcLayer {}\n  version [--json]\n  menu\n  doctor\n  process summary [--json]\n  process list [--json]\n  agent run\n  status [--json]\n  ping [--json]", env!("CARGO_PKG_VERSION"));
         }
         _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "unknown command; use --help")),
     }
