@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-alpha.3 — Native Bridge & IPC (unreleased)
+- Connect native bridge to Rust status endpoint with same-user/session pipe naming, bounded frames and cancellable overlapped I/O.
+- Add cached status, on-demand refresh, periodic recovery and explicit worker shutdown.
+- Add cross-language wire contract and native client/agent smoke tests.
+- Live Windhawk integration, concurrent modal unload and permanent XAML controls remain unverified.
+
 ## 0.1.0-alpha.2 — Task Manager Integration Lab (unreleased)
 - Add opt-in, version/class-gated native Win32 diagnostics menu experiment.
 - Add Task Manager profile discovery script and Windows SDK compile/predicate tests.

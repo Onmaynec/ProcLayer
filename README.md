@@ -4,14 +4,15 @@
 
 An experimental, open-source extension platform for Windows Task Manager. ProcLayer combines a small Windhawk integration layer with a separate Rust runtime. It is not a replacement Task Manager.
 
-## Status — v0.1.0-alpha.2 (development preview)
+## Status — v0.1.0-alpha.3 (development preview)
 
 - Real Windows process snapshots with PID, parent PID hint, image name, thread count and best-effort creation FILETIME.
 - Read-only local named pipe agent with ping/status, bounded frames and deadlines.
 - Experimental Windhawk Integration Lab: opt-in Ctrl+Shift+F12 native Win32 diagnostics menu, gated by exact host version and root class. Default is probe-only.
+- Native bridge status: read-only IPC on a dedicated worker, cached menu status, reconnect checks and manual refresh. See [native IPC](docs/native-ipc.md).
 - No driver, elevation, persistent service, telemetry, process mutation or system-file changes.
 
-Windows 11 x64 is the first target. Windows 10 is planned, not validated. Permanent native button, XAML integration and bridge-to-agent connection are not implemented in this preview. The experimental menu is not yet verified in real Task Manager. No compatibility profile is certified yet.
+Windows 11 x64 is the first target. Windows 10 is planned, not validated. Permanent native button and XAML integration are not implemented in this preview. Native bridge IPC is implemented experimentally; live host behavior remains unverified. The experimental menu is not yet verified in real Task Manager. No compatibility profile is certified yet.
 
 ## Build and test (PowerShell)
 

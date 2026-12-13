@@ -3,7 +3,7 @@
 Status: accepted design; implementation in progress.
 
 Taskmgr.exe -> minimal Windhawk C++ bridge -> local IPC -> Rust agent -> documented Windows APIs.
-CLI and future Studio are independent clients. The alpha.1 CLI collects a snapshot directly; IPC exposes only ping/status. The probe does not yet connect to IPC.
+CLI and future Studio are independent clients. The alpha.1 CLI collects a snapshot directly; IPC exposes only ping/status. The original alpha.1 probe remains diagnostic only. The alpha.3 Integration Lab uses the same v1 status endpoint from a dedicated native worker; see [native IPC](native-ipc.md).
 
 ## Trust boundaries
 - No code injected except the user-installed Windhawk mod, scoped to taskmgr.exe x86-64.

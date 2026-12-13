@@ -2,13 +2,13 @@
 // ==WindhawkMod==
 // @id              proclayer-integration-lab
 // @name            ProcLayer Integration Lab
-// @description     Opt-in native diagnostic menu inside Task Manager (Ctrl+Shift+F12).
-// @version         0.1.0-alpha.2
+// @description     Opt-in diagnostics menu with read-only ProcLayer Core status (Ctrl+Shift+F12).
+// @version         0.1.0-alpha.3
 // @author          ProcLayer contributors
 // @github          https://github.com/Onmaynec/ProcLayer
 // @include         taskmgr.exe
 // @architecture    x86-64
-// @compilerOptions -lversion -luser32
+// @compilerOptions -lversion -luser32 -ladvapi32
 // ==/WindhawkMod==
 
 // ==WindhawkModSettings==
@@ -27,6 +27,8 @@
 
 #include <windows.h>
 #include <winver.h>
+#include <sddl.h>
+#include <string_view>
 #include <atomic>
 #include <string>
 #include <vector>
@@ -37,6 +39,171 @@ static std::atomic<bool> g_enabled{false};
 static thread_local bool g_inMenu = false;
 using DispatchFn = decltype(&DispatchMessageW);
 static DispatchFn g_dispatch = nullptr;
+
+
+// Read-only v1 IPC. Kept inline so Windhawk's local editor needs only one file.
+enum class AgentState : unsigned { Unknown, Offline, Online, Incompatible, Error };
+static std::atomic<AgentState> g_agent{AgentState::Unknown};
+static HANDLE g_stop = nullptr;
+static HANDLE g_refresh = nullptr;
+static HANDLE g_worker = nullptr;
+
+struct AutoHandle {
+    HANDLE h = nullptr;
+    explicit AutoHandle(HANDLE value = nullptr) : h(value) {}
+    ~AutoHandle() { if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h); }
+    AutoHandle(const AutoHandle&) = delete;
+    AutoHandle& operator=(const AutoHandle&) = delete;
+    explicit operator bool() const { return h && h != INVALID_HANDLE_VALUE; }
+};
+
+static std::wstring Endpoint(DWORD session, const std::wstring& sid) {
+    return L"\\\\.\\pipe\\ProcLayer.v1." + std::to_wstring(session) + L"." + sid;
+}
+
+static std::wstring CurrentSid() {
+    HANDLE raw = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw)) return {};
+    AutoHandle token(raw);
+    DWORD size = 0;
+    GetTokenInformation(token.h, TokenUser, nullptr, 0, &size);
+    if (size < sizeof(TOKEN_USER) || size > 65536) return {};
+    std::vector<ULONG_PTR> bytes((size + sizeof(ULONG_PTR) - 1) / sizeof(ULONG_PTR));
+    if (!GetTokenInformation(token.h, TokenUser, bytes.data(), size, &size)) return {};
+    auto* user = reinterpret_cast<TOKEN_USER*>(bytes.data());
+    LPWSTR sid = nullptr;
+    if (!ConvertSidToStringSidW(user->User.Sid, &sid)) return {};
+    struct LocalGuard { LPWSTR p; ~LocalGuard() { LocalFree(p); } } guard{sid};
+    return std::wstring(sid);
+}
+
+// v1 intentionally accepts only the canonical status response emitted by
+// the current Rust serializer. Unknown layouts fail closed; never display
+// arbitrary peer-supplied strings inside Task Manager.
+static AgentState ParseStatus(const std::string& data) {
+    constexpr std::string_view prefix = "{\"protocol\":1,\"ok\":true,\"version\":\"";
+    constexpr std::string_view suffix = "\",\"message\":\"read-only agent\"}";
+    std::string_view body(data);
+    if (body.size() <= prefix.size() + suffix.size() ||
+        body.substr(0, prefix.size()) != prefix ||
+        body.substr(body.size() - suffix.size()) != suffix) return AgentState::Incompatible;
+    auto version = body.substr(prefix.size(), body.size() - prefix.size() - suffix.size());
+    if (version == "0.1.0-alpha.3") return AgentState::Online;
+    return AgentState::Incompatible;
+}
+
+static DWORD Remaining(ULONGLONG deadline) {
+    ULONGLONG now = GetTickCount64();
+    return now >= deadline ? 0 : static_cast<DWORD>(deadline - now);
+}
+
+// A single absolute deadline covers the exchange, not each fragment.
+// On timeout/stop, cancel AND drain pending I/O before stack buffers disappear.
+static bool Transfer(HANDLE pipe, HANDLE stop, bool write, void* bytes, DWORD length,
+                     ULONGLONG deadline) {
+    auto* cursor = static_cast<BYTE*>(bytes);
+    AutoHandle event(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    if (!event) return false;
+    while (length) {
+        if (!Remaining(deadline) || WaitForSingleObject(stop, 0) != WAIT_TIMEOUT) return false;
+        OVERLAPPED ov{};
+        ov.hEvent = event.h;
+        ResetEvent(event.h);
+        DWORD done = 0;
+        BOOL ok = write ? WriteFile(pipe, cursor, length, &done, &ov)
+                        : ReadFile(pipe, cursor, length, &done, &ov);
+        if (!ok) {
+            if (GetLastError() != ERROR_IO_PENDING) return false;
+            HANDLE waits[]{stop, event.h};
+            if (WaitForMultipleObjects(2, waits, FALSE, Remaining(deadline)) != WAIT_OBJECT_0 + 1) {
+                CancelIoEx(pipe, &ov);
+                GetOverlappedResult(pipe, &ov, &done, TRUE);
+                return false;
+            }
+            if (!GetOverlappedResult(pipe, &ov, &done, FALSE)) return false;
+        }
+        if (!done || done > length) return false;
+        cursor += done;
+        length -= done;
+    }
+    return true;
+}
+
+static AgentState QueryAgent(HANDLE stop) {
+    DWORD session = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) return AgentState::Error;
+    auto sid = CurrentSid();
+    if (sid.empty()) return AgentState::Error;
+    auto path = Endpoint(session, sid);
+    // No WaitNamedPipe, no elevation, no server impersonation rights.
+    AutoHandle pipe(CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+        OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr));
+    if (!pipe) {
+        DWORD error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PIPE_BUSY
+            ? AgentState::Offline : AgentState::Error;
+    }
+    ULONG serverSession = 0;
+    if (!GetNamedPipeServerSessionId(pipe.h, &serverSession) || serverSession != session)
+        return AgentState::Error;
+    char request[] = "{\"protocol\":1,\"method\":\"status\"}";
+    DWORD size = sizeof(request) - 1;
+    const auto deadline = GetTickCount64() + 1500;
+    if (!Transfer(pipe.h, stop, true, &size, sizeof(size), deadline) ||
+        !Transfer(pipe.h, stop, true, request, size, deadline) ||
+        !Transfer(pipe.h, stop, false, &size, sizeof(size), deadline)) return AgentState::Error;
+    if (!size || size > 4096) return AgentState::Incompatible;
+    std::string response(size, '\0');
+    if (!Transfer(pipe.h, stop, false, response.data(), size, deadline)) return AgentState::Error;
+    BYTE ack = 1;
+    if (!Transfer(pipe.h, stop, true, &ack, 1, deadline)) return AgentState::Error;
+    return ParseStatus(response);
+}
+
+static PCWSTR AgentLabel(AgentState state) {
+    switch (state) {
+        case AgentState::Online: return L"ProcLayer Core: connected (alpha.3)";
+        case AgentState::Offline: return L"ProcLayer Core: unavailable / busy";
+        case AgentState::Incompatible: return L"ProcLayer Core: incompatible response";
+        case AgentState::Error: return L"ProcLayer Core: transport error";
+        default: return L"ProcLayer Core: not checked";
+    }
+}
+
+static DWORD WINAPI AgentWorker(LPVOID) {
+    HANDLE waits[]{g_stop, g_refresh};
+    while (WaitForSingleObject(g_stop, 0) == WAIT_TIMEOUT) {
+        AgentState state = AgentState::Error;
+        try { state = QueryAgent(g_stop); } catch (...) {}
+        if (WaitForSingleObject(g_stop, 0) != WAIT_TIMEOUT) break;
+        auto previous = g_agent.exchange(state, std::memory_order_acq_rel);
+        if (previous != state) Wh_Log(L"%s", AgentLabel(state));
+        DWORD result = WaitForMultipleObjects(2, waits, FALSE, 5000);
+        if (result != WAIT_TIMEOUT && result != WAIT_OBJECT_0 + 1) break;
+    }
+    return 0;
+}
+
+static void StopWorker() {
+    if (g_stop) SetEvent(g_stop);
+    if (g_worker) {
+        // Joining is mandatory before module unload. Never terminate a worker
+        // or release its code/buffers while overlapped I/O is outstanding.
+        WaitForSingleObject(g_worker, INFINITE);
+        CloseHandle(g_worker);
+        g_worker = nullptr;
+    }
+    // Events live until final uninit so a concurrent menu cannot use a closed handle.
+    g_agent.store(AgentState::Unknown, std::memory_order_release);
+}
+
+static bool StartWorker() {
+    g_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_refresh = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!g_stop || !g_refresh) return false;
+    g_worker = CreateThread(nullptr, 0, AgentWorker, nullptr, 0, nullptr);
+    return g_worker != nullptr;
+}
 
 static bool ProfileMatches(bool optIn, const std::wstring& actual,
                            const std::wstring& expected, const std::wstring& cls) {
@@ -104,7 +271,10 @@ static bool Down(int key) { return (GetKeyState(key) & 0x8000) != 0; }
 static bool ShowMenu(HWND root) {
     HMENU menu = CreatePopupMenu();
     if (!menu) return false;
-    if (!AppendMenuW(menu, MF_STRING, 1, L"ProcLayer: Log window diagnostics") ||
+    if (!AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, AgentLabel(g_agent.load(std::memory_order_acquire))) ||
+        !AppendMenuW(menu, MF_STRING, 3, L"ProcLayer: Refresh Core status") ||
+        !AppendMenuW(menu, MF_SEPARATOR, 0, nullptr) ||
+        !AppendMenuW(menu, MF_STRING, 1, L"ProcLayer: Log window diagnostics") ||
         !AppendMenuW(menu, MF_STRING, 2, L"ProcLayer: About Integration Lab")) {
         DestroyMenu(menu);
         return false;
@@ -123,12 +293,14 @@ static bool ShowMenu(HWND root) {
         pt.x, pt.y, root, nullptr));
     DestroyMenu(menu);
     if (!g_enabled.load(std::memory_order_acquire)) return true;
-    if (command == 1) {
+    if (command == 3) {
+        if (g_refresh) SetEvent(g_refresh);
+    } else if (command == 1) {
         EnumWindows(ProbeWindow, 0);
         Wh_Log(L"ProcLayer: diagnostic command invoked");
     } else if (command == 2 && RootMatches(root)) {
-        std::wstring message = L"ProcLayer 0.1.0-alpha.2\nTaskmgr " + g_version +
-            L"\nExperimental Win32 menu. No process actions or native IPC.";
+        std::wstring message = L"ProcLayer 0.1.0-alpha.3\nTaskmgr " + g_version +
+            L"\nExperimental Win32 menu. Read-only IPC; no process actions.";
         MessageBoxW(root, message.c_str(), L"ProcLayer Integration Lab", MB_OK | MB_ICONINFORMATION);
     }
     return true;
@@ -165,6 +337,7 @@ BOOL Wh_ModInit() {
 }
 
 void Wh_ModAfterInit() {
+    if (g_enabled.load() && !StartWorker()) Wh_Log(L"ProcLayer: Core worker unavailable");
     EnumWindows(ProbeWindow, 0);
     Wh_Log(L"ProcLayer: %s", g_enabled.load() ? L"experimental menu enabled" : L"probe only");
 }
@@ -173,13 +346,18 @@ void Wh_ModSettingsChanged() {
     // Immutable profile data for the lifetime of the loaded module.
     // Disable immediately; restart Taskmgr to apply a new profile.
     g_enabled.store(false, std::memory_order_release);
+    if (g_stop) SetEvent(g_stop);
     Wh_Log(L"ProcLayer settings changed: restart Task Manager to apply");
 }
 
 void Wh_ModBeforeUninit() {
     g_enabled.store(false, std::memory_order_release);
+    StopWorker();
 }
 
 void Wh_ModUninit() {
+    StopWorker();
+    if (g_stop) { CloseHandle(g_stop); g_stop = nullptr; }
+    if (g_refresh) { CloseHandle(g_refresh); g_refresh = nullptr; }
     Wh_Log(L"ProcLayer Integration Lab unloaded");
 }
