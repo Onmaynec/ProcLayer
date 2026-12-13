@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0-alpha.1 — Process Intelligence (unreleased)
+- Add chronological-hint process tree and case-insensitive process search.
+- Add read-only process inspector with same-handle identity, executable path, architecture, memory, handles, I/O counters and sampled CPU (one-logical-CPU units).
+- Add explicit unavailable fields, unit and Windows smoke tests.
+- Fix missing-tag detection in automatic release publication; preserve historical tags and artifacts.
+- Native menu still experimental, no process mutation or signature verification.
+
 ## 0.1.0-rc.1 — Foundation Release Candidate (unreleased)
 - Consolidate the four alpha versions into a single candidate for main.
 - Add process summary, interactive CLI, agent release mismatch and responsive shutdown during active requests.

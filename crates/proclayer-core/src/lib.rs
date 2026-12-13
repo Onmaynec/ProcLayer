@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::io;
 
 pub mod protocol;
+pub mod intelligence;
 #[cfg(windows)]
 pub mod ipc;
 #[cfg(windows)]

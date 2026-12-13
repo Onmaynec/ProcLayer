@@ -27,10 +27,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     CHECK(Endpoint(12, L"S-1-5-21-123") == L"\\\\.\\pipe\\ProcLayer.v1.12.S-1-5-21-123");
-    CHECK(ParseStatus("{\"protocol\":1,\"ok\":true,\"version\":\"0.1.0-rc.1\",\"message\":\"read-only agent\"}") == AgentState::Online);
+    CHECK(ParseStatus("{\"protocol\":1,\"ok\":true,\"version\":\"0.2.0-alpha.1\",\"message\":\"read-only agent\"}") == AgentState::Online);
     CHECK(ParseStatus("{\"protocol\":1,\"ok\":true,\"version\":\"0.1.0-alpha.2\",\"message\":\"read-only agent\"}") == AgentState::Incompatible);
-    CHECK(ParseStatus("{\"protocol\":2,\"ok\":true,\"version\":\"0.1.0-rc.1\",\"message\":\"read-only agent\"}") == AgentState::Incompatible);
-    CHECK(ParseStatus("{\"protocol\":1,\"ok\":false,\"version\":\"0.1.0-rc.1\",\"message\":\"read-only agent\"}") == AgentState::Incompatible);
+    CHECK(ParseStatus("{\"protocol\":2,\"ok\":true,\"version\":\"0.2.0-alpha.1\",\"message\":\"read-only agent\"}") == AgentState::Incompatible);
+    CHECK(ParseStatus("{\"protocol\":1,\"ok\":false,\"version\":\"0.2.0-alpha.1\",\"message\":\"read-only agent\"}") == AgentState::Incompatible);
     CHECK(ParseStatus("") == AgentState::Incompatible);
     CHECK(ParseStatus(std::string(4096, 'x')) == AgentState::Incompatible);
     CHECK(!ProfileMatches(false, L"1.2.3.4", L"1.2.3.4", L"Class"));
