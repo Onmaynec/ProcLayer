@@ -1,0 +1,8 @@
+/target/
+/.vs/
+/out/
+/build/
+*.user
+*.pdb
+*.log
+*.db
