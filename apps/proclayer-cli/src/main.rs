@@ -17,7 +17,7 @@ async fn run() -> io::Result<()> {
 
 async fn menu() -> io::Result<()> {
     loop {
-        println!("\nProcLayer {} | Foundation\n1. Process summary\n2. Process list\n3. Core diagnostic\n4. Agent status\n5. Exit", env!("CARGO_PKG_VERSION"));
+        println!("\nProcLayer {} | Foundation\n1. Process summary\n2. Process list\n3. Core diagnostic\n4. Agent status\n5. Exit\n6. Process tree", env!("CARGO_PKG_VERSION"));
         print!("> ");
         io::stdout().flush()?;
         let mut line = String::new();
@@ -27,6 +27,7 @@ async fn menu() -> io::Result<()> {
             "2" => &["process", "list"],
             "3" => &["doctor"],
             "4" => &["status"],
+            "6" => &["process", "tree"],
             "5" | "q" | "exit" => return Ok(()),
             _ => { eprintln!("Unknown choice"); continue; }
         };
@@ -58,6 +59,11 @@ async fn run_command(mut args: Vec<String>) -> io::Result<()> {
             let rows = proclayer_core::intelligence::search(proclayer_core::list_processes()?,query);
             if json { println!("{}", serde_json::to_string_pretty(&rows).map_err(io::Error::other)?); }
             else { for row in rows { println!("{:>7} {}", row.pid, row.image_name_hint); } }
+        }
+        ["process", "advanced", pid] => {
+            let pid = pid.parse::<u32>().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput,"invalid PID"))?;
+            let result = proclayer_core::intelligence::inspect_advanced(pid)?;
+            println!("{}", serde_json::to_string_pretty(&result).map_err(io::Error::other)?);
         }
         ["process", "inspect", pid] => {
             let pid = pid.parse::<u32>().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput,"invalid PID"))?;
@@ -116,7 +122,7 @@ async fn run_command(mut args: Vec<String>) -> io::Result<()> {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "Windows is required"));
         }
         [] | ["help"] | ["--help"] | ["-h"] => {
-            println!("ProcLayer {}\n  version [--json]\n  menu\n  doctor\n  process summary [--json]\n  process list [--json]\n  process tree [--json]\n  process find <name> [--json]\n  process inspect <pid> [--json]\n  agent run\n  status [--json]\n  ping [--json]", env!("CARGO_PKG_VERSION"));
+            println!("ProcLayer {}\n  version [--json]\n  menu\n  doctor\n  process summary [--json]\n  process list [--json]\n  process tree [--json]\n  process find <name> [--json]\n  process inspect <pid> [--json]\n  process advanced <pid> [--json]\n  agent run\n  status [--json]\n  ping [--json]", env!("CARGO_PKG_VERSION"));
         }
         _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "unknown command; use --help")),
     }

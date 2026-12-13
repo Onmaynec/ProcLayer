@@ -40,6 +40,8 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or @($tree).Count -eq 0) { throw 'Empty process tree' }
           $row = & .\target\release\proclayer.exe process inspect $PID --json | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $row.pid -ne $PID -or -not $row.creation_100ns) { throw 'Inspector failed' }
+          $advanced = & .\target\release\proclayer.exe process advanced $PID --json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $advanced.pid -ne $PID -or -not $advanced.creation_100ns -or -not $advanced.priority_class) { throw 'Advanced inspector failed' }
           & .\target\release\proclayer.exe process find pwsh --json | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: IPC smoke (Windows)
@@ -133,14 +135,14 @@ jobs:
           try {
             Assert-Gate disabled
             New-Item -Path $key -Force | Out-Null
-            New-ItemProperty -LiteralPath $key -Name EnableProcessAlpha1 -PropertyType String -Value '1' -Force | Out-Null
+            New-ItemProperty -LiteralPath $key -Name EnableProcessAlpha2 -PropertyType String -Value '1' -Force | Out-Null
             Assert-Gate disabled
-            New-ItemProperty -LiteralPath $key -Name EnableProcessAlpha1 -PropertyType DWord -Value 1 -Force | Out-Null
+            New-ItemProperty -LiteralPath $key -Name EnableProcessAlpha2 -PropertyType DWord -Value 1 -Force | Out-Null
             Assert-Gate enabled
             & .\scripts\Manage-ProcLayerLab.ps1 -Action SafeMode
             Assert-Gate disabled
           } finally {
-            Remove-ItemProperty -LiteralPath $key -Name EnableProcessAlpha1 -ErrorAction SilentlyContinue
+            Remove-ItemProperty -LiteralPath $key -Name EnableProcessAlpha2 -ErrorAction SilentlyContinue
           }
       - name: Foundation package and source installer smoke
         shell: pwsh
@@ -151,7 +153,7 @@ jobs:
           '5' | & $exe menu
           if ($LASTEXITCODE -ne 0) { throw 'Interactive menu failed' }
           $zip = & .\scripts\New-ProcLayerPackage.ps1
-          $dest = Join-Path $env:RUNNER_TEMP 'ProcLayer-Process Alpha 1-extracted'
+          $dest = Join-Path $env:RUNNER_TEMP 'ProcLayer-Process Alpha 2-extracted'
           Expand-Archive -LiteralPath $zip -DestinationPath $dest
           $manifest = Get-Content -LiteralPath (Join-Path $dest 'manifest.json') -Raw | ConvertFrom-Json
           foreach ($file in $manifest.files) {
