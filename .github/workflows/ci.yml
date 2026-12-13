@@ -59,6 +59,19 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate PowerShell syntax before builds
+        shell: pwsh
+        run: |
+          Get-ChildItem scripts/*.ps1 | ForEach-Object {
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
+            foreach ($err in $errors) {
+              Write-Host "$($_.Name):$($err.Extent.StartLineNumber): $($err.Message)"
+            }
+            if ($errors.Count) { throw "PowerShell parse failed: $($_.Name)" }
+          }
+      - name: Validate release Python syntax
+        run: python -m py_compile scripts/Plan-Releases.py scripts/Build-Release.py
       - name: Configure native tests
         run: cmake -S native/lab -B build/native-lab -A x64
       - name: Compile mod with Windows SDK and stub Windhawk API
@@ -102,14 +115,9 @@ jobs:
             }
             Assert-Native offline
           }
-      - name: Recovery gate and script syntax
+      - name: Recovery gate
         shell: pwsh
         run: |
-          Get-ChildItem scripts/*.ps1 | ForEach-Object {
-            $tokens = $null; $errors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
-            if ($errors.Count) { throw ($errors | Out-String) }
-          }
           $client = Join-Path $PWD 'build\native-lab\Release\native_lab_tests.exe'
           $key = 'HKCU:\Software\ProcLayer\Lab'
           function Assert-Gate($state) {
