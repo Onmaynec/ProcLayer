@@ -18,7 +18,7 @@ if (Test-Path -LiteralPath $BinaryPath -PathType Leaf) {
 $local = & (Join-Path $PSScriptRoot 'Manage-ProcLayerLab.ps1') -Action Status | ConvertFrom-Json
 $hostProfile = & (Join-Path $PSScriptRoot 'Get-TaskManagerProfile.ps1') | ConvertFrom-Json
 [pscustomobject]@{
-    schema = 1; release = '0.1.0-rc.1'; core = $core; agent = $agent
+    schema = 1; release = '0.2.0-alpha.1'; core = $core; agent = $agent
     agent_reachable = ($null -ne $agent); local_opt_in = $local.local_opt_in
     os_build = $hostProfile.os_build; os_architecture = $hostProfile.os_architecture
     taskmgr = @($hostProfile.taskmgr); native_verified = $false; errors = $errorsFound

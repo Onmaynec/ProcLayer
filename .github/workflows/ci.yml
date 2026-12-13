@@ -36,6 +36,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\target\release\proclayer.exe process list --json | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tree = & .\target\release\proclayer.exe process tree --json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or @($tree).Count -eq 0) { throw 'Empty process tree' }
+          $row = & .\target\release\proclayer.exe process inspect $PID --json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $row.pid -ne $PID -or -not $row.creation_100ns) { throw 'Inspector failed' }
+          & .\target\release\proclayer.exe process find pwsh --json | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: IPC smoke (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -127,14 +133,14 @@ jobs:
           try {
             Assert-Gate disabled
             New-Item -Path $key -Force | Out-Null
-            New-ItemProperty -LiteralPath $key -Name EnableFoundationRc1 -PropertyType String -Value '1' -Force | Out-Null
+            New-ItemProperty -LiteralPath $key -Name EnableProcessAlpha1 -PropertyType String -Value '1' -Force | Out-Null
             Assert-Gate disabled
-            New-ItemProperty -LiteralPath $key -Name EnableFoundationRc1 -PropertyType DWord -Value 1 -Force | Out-Null
+            New-ItemProperty -LiteralPath $key -Name EnableProcessAlpha1 -PropertyType DWord -Value 1 -Force | Out-Null
             Assert-Gate enabled
             & .\scripts\Manage-ProcLayerLab.ps1 -Action SafeMode
             Assert-Gate disabled
           } finally {
-            Remove-ItemProperty -LiteralPath $key -Name EnableFoundationRc1 -ErrorAction SilentlyContinue
+            Remove-ItemProperty -LiteralPath $key -Name EnableProcessAlpha1 -ErrorAction SilentlyContinue
           }
       - name: Foundation package and source installer smoke
         shell: pwsh
@@ -145,7 +151,7 @@ jobs:
           '5' | & $exe menu
           if ($LASTEXITCODE -ne 0) { throw 'Interactive menu failed' }
           $zip = & .\scripts\New-ProcLayerPackage.ps1
-          $dest = Join-Path $env:RUNNER_TEMP 'ProcLayer-RC1-extracted'
+          $dest = Join-Path $env:RUNNER_TEMP 'ProcLayer-Process Alpha 1-extracted'
           Expand-Archive -LiteralPath $zip -DestinationPath $dest
           $manifest = Get-Content -LiteralPath (Join-Path $dest 'manifest.json') -Raw | ConvertFrom-Json
           foreach ($file in $manifest.files) {
@@ -168,5 +174,5 @@ jobs:
           name: ProcLayer-windows-x64-preview
           path: |
             out/ProcLayer-*-windows-x64.zip
-            out/ProcLayer-0.1.0-rc.1-windows-x64.zip.sha256
+            out/ProcLayer-*-windows-x64.zip.sha256
           if-no-files-found: error

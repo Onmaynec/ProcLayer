@@ -98,7 +98,11 @@ jobs:
             exit 0
           fi
           # Never move an existing tag. A pre-existing tag must point to the exact commit.
-          existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)
+          # Matching-refs returns an empty array for missing tags, not an error body.
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")
+          if [[ -n "$existing" && ! "$existing" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Invalid ref response for $tag"; exit 1
+          fi
           if [[ -n "$existing" && "$existing" != "$SHA" ]]; then
             echo "Tag collision: $tag"; exit 1
           fi
