@@ -4,14 +4,14 @@
 
 An experimental, open-source extension platform for Windows Task Manager. ProcLayer combines a small Windhawk integration layer with a separate Rust runtime. It is not a replacement Task Manager.
 
-## Status — v0.1.0-alpha.1 (development preview)
+## Status — v0.1.0-alpha.2 (development preview)
 
 - Real Windows process snapshots with PID, parent PID hint, image name, thread count and best-effort creation FILETIME.
 - Read-only local named pipe agent with ping/status, bounded frames and deadlines.
-- Experimental Windhawk diagnostic probe: logs Taskmgr file version and window classes; no UI hooks yet.
+- Experimental Windhawk Integration Lab: opt-in Ctrl+Shift+F12 native Win32 diagnostics menu, gated by exact host version and root class. Default is probe-only.
 - No driver, elevation, persistent service, telemetry, process mutation or system-file changes.
 
-Windows 11 x64 is the first target. Windows 10 is planned, not validated. The native button and bridge-to-agent connection are not implemented in this preview. No compatibility profile is certified yet.
+Windows 11 x64 is the first target. Windows 10 is planned, not validated. Permanent native button, XAML integration and bridge-to-agent connection are not implemented in this preview. The experimental menu is not yet verified in real Task Manager. No compatibility profile is certified yet.
 
 ## Build and test (PowerShell)
 
@@ -36,7 +36,7 @@ Then from another terminal in the same user session:
 ```
 Stop the agent with Ctrl+C. It is never installed as a service.
 
-Native probe: see [manual test plan](docs/testing.md). Architecture and limitations: [design](docs/architecture.md). [Roadmap](ROADMAP.md).
+Native lab: see [alpha.2 integration and test plan](docs/integration-lab.md). Alpha.1 regression: [manual test plan](docs/testing.md). Architecture and limitations: [design](docs/architecture.md). [Roadmap](ROADMAP.md).
 
 ## License
 
