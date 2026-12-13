@@ -4,7 +4,7 @@
 
 An experimental, open-source extension platform for Windows Task Manager. ProcLayer combines a small Windhawk integration layer with a separate Rust runtime. It is not a replacement Task Manager.
 
-## Status — v0.2.0-alpha.1 (Process Intelligence preview)
+## Status — v0.2.0-alpha.2 (Advanced Process Inspector preview)
 
 - Real Windows process snapshots with PID, parent PID hint, image name, thread count and best-effort creation FILETIME.
 - Read-only local named pipe agent with ping/status, bounded frames and deadlines.
@@ -15,9 +15,11 @@ An experimental, open-source extension platform for Windows Task Manager. ProcLa
 
 Windows 11 x64 is the first target. Windows 10 is planned, not validated. Permanent native button and XAML integration are not implemented in this preview. Native bridge IPC is implemented experimentally; live host behavior remains unverified. The experimental menu is not yet verified in real Task Manager. No compatibility profile is certified yet.
 
-## Process Intelligence
+## Advanced Process Inspector
 
-New: `proclayer process tree --json`, `proclayer process find explorer`, `proclayer process inspect 1234 --json`. See [process intelligence](docs/process-intelligence.md).
+New: `proclayer process advanced 1234 --json` for priority, affinity, elevation, thread and module snapshots. See [advanced inspector](docs/advanced-inspector.md).
+
+`proclayer process tree --json`, `proclayer process find explorer`, `proclayer process inspect 1234 --json`. See [process intelligence](docs/process-intelligence.md).
 
 Use `proclayer menu` for interactive CLI or `proclayer process summary --json` for aggregate snapshot coverage. Build a portable ZIP and SHA256 manifest using `scripts/New-ProcLayerPackage.ps1` after building. See [acceptance gates](docs/foundation-acceptance.md). The stable release is blocked on real Windhawk acceptance.
 

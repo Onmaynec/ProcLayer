@@ -2,7 +2,7 @@
 [CmdletBinding(SupportsShouldProcess)]
 param([ValidateSet('Install','Uninstall','Status')][string]$Action = 'Status')
 $ErrorActionPreference = 'Stop'
-$root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ProcLayer-0.2.0-alpha.1'
+$root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ProcLayer-0.2.0-alpha.2'
 $marker = Join-Path $root 'proclayer-package.txt'
 $repo = Split-Path $PSScriptRoot -Parent
 $files = [ordered]@{
@@ -22,8 +22,8 @@ function Assert-Ordinary($path) {
 function Assert-Owned {
     Assert-Ordinary $root
     Assert-Ordinary $marker
-    if ((Get-Content -LiteralPath $marker -Raw).Trim() -cne 'ProcLayer portable Process Alpha 1') {
-        throw 'Not a recognized ProcLayer Process Alpha 1 package.'
+    if ((Get-Content -LiteralPath $marker -Raw).Trim() -cne 'ProcLayer portable Process Alpha 2') {
+        throw 'Not a recognized ProcLayer Process Alpha 2 package.'
     }
 }
 switch ($Action) {
@@ -44,7 +44,7 @@ switch ($Action) {
                 foreach ($name in $files.Keys) {
                     Copy-Item -LiteralPath (Join-Path $repo $files[$name]) -Destination (Join-Path $stage $name)
                 }
-                Set-Content -LiteralPath (Join-Path $stage 'proclayer-package.txt') -Value 'ProcLayer portable Process Alpha 1' -Encoding ASCII
+                Set-Content -LiteralPath (Join-Path $stage 'proclayer-package.txt') -Value 'ProcLayer portable Process Alpha 2' -Encoding ASCII
                 [IO.Directory]::Move($stage, $root)
             } finally {
                 if (Test-Path -LiteralPath $stage) {

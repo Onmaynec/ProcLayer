@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0-alpha.2 — Advanced Process Inspector (unreleased)
+- Add read-only priority class, affinity masks, token elevation, thread and module snapshots.
+- Hold original process handle and discard PID-based results when process exits during collection.
+- Add bounded snapshot sizes and limited module retry; inaccessible data stays null.
+- Add native Windows self-inspection and CLI smoke coverage; no process actions or signature validation.
+- Fix missing SystemInformation Windows feature inherited from alpha.1.
+
 ## 0.2.0-alpha.1 — Process Intelligence (unreleased)
 - Add chronological-hint process tree and case-insensitive process search.
 - Add read-only process inspector with same-handle identity, executable path, architecture, memory, handles, I/O counters and sampled CPU (one-logical-CPU units).

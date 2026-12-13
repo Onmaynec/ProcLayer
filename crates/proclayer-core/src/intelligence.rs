@@ -114,3 +114,49 @@ mod tests {
         assert_eq!(cpu_percent(0, 10, 0.0), None);
     }
 }
+
+#[derive(Debug, Serialize)]
+pub struct ThreadHint {
+    pub tid: u32,
+    pub base_priority_hint: i32,
+}
+#[derive(Debug, Serialize)]
+pub struct ModuleHint {
+    pub name: String,
+    pub path: String,
+    pub image_size_bytes: u32,
+}
+#[derive(Debug, Serialize)]
+pub struct AdvancedInspection {
+    pub pid: u32,
+    pub creation_100ns: String,
+    pub priority_class: Option<&'static str>,
+    pub process_affinity_mask_hex: Option<String>,
+    pub system_affinity_mask_hex: Option<String>,
+    pub token_elevated: Option<bool>,
+    pub threads_snapshot: Option<Vec<ThreadHint>>,
+    pub modules_snapshot: Option<Vec<ModuleHint>>,
+    pub unavailable: Vec<&'static str>,
+}
+pub fn inspect_advanced(pid: u32) -> io::Result<AdvancedInspection> {
+    #[cfg(windows)]
+    { crate::windows::inspect_advanced(pid) }
+    #[cfg(not(windows))]
+    { let _ = pid; Err(io::Error::new(io::ErrorKind::Unsupported, "Windows is required")) }
+}
+
+pub(crate) fn priority_name(value: u32) -> Option<&'static str> {
+    match value {
+        0x40 => Some("idle"), 0x4000 => Some("below_normal"), 0x20 => Some("normal"),
+        0x8000 => Some("above_normal"), 0x80 => Some("high"), 0x100 => Some("realtime"),
+        _ => None,
+    }
+}
+#[cfg(test)]
+#[test]
+fn priority_mapping_preserves_unknown() {
+    assert_eq!(priority_name(0x20), Some("normal"));
+    assert_eq!(priority_name(0x100), Some("realtime"));
+    assert_eq!(priority_name(0), None);
+    assert_eq!(priority_name(999), None);
+}

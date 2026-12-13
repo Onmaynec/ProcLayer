@@ -154,3 +154,125 @@ fn inspect_self_has_identity_and_memory() {
     assert!(row.working_set_bytes.unwrap_or(0) > 0);
     assert!(row.architecture.is_some());
 }
+
+
+// These lists are best-effort Toolhelp snapshots, not a live or atomic view.
+// Never use a snapshot row as authorization for a process/thread operation.
+pub fn inspect_advanced(pid: u32) -> io::Result<crate::intelligence::AdvancedInspection> {
+    use crate::intelligence::{AdvancedInspection, ThreadHint, ModuleHint, priority_name};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_BAD_LENGTH, WAIT_TIMEOUT},
+        Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY},
+        System::{
+            Diagnostics::ToolHelp::{Thread32First, Thread32Next, THREADENTRY32, TH32CS_SNAPTHREAD,
+                Module32FirstW, Module32NextW, MODULEENTRY32W, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32},
+            Threading::{GetPriorityClass, GetProcessAffinityMask, OpenProcessToken,
+                WaitForSingleObject},
+        },
+    };
+    // SYNCHRONIZE enables a reliable liveness check on the original handle.
+    // 0x00100000 is the documented standard SYNCHRONIZE access right.
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | 0x0010_0000, 0, pid) };
+    if raw.is_null() { return Err(io::Error::last_os_error()); }
+    let p = OwnedHandle(raw);
+    let (mut c, mut e, mut k, mut u): (FILETIME,FILETIME,FILETIME,FILETIME) = unsafe { mem::zeroed() };
+    if unsafe { GetProcessTimes(p.0,&mut c,&mut e,&mut k,&mut u) } == 0 || filetime(c) == 0 {
+        return Err(io::Error::other("process identity unavailable"));
+    }
+    let alive = || unsafe { WaitForSingleObject(p.0,0) == WAIT_TIMEOUT };
+    if !alive() { return Err(io::Error::other("process exited")); }
+    let priority_class = priority_name(unsafe { GetPriorityClass(p.0) });
+    let (mut pm,mut sm) = (0usize,0usize);
+    let affinity = unsafe { GetProcessAffinityMask(p.0,&mut pm,&mut sm) } != 0 && pm != 0 && sm != 0;
+    let token_elevated = (|| {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if unsafe { OpenProcessToken(p.0,TOKEN_QUERY,&mut token) } == 0 { return None; }
+        let token = OwnedHandle(token);
+        let mut data: TOKEN_ELEVATION = unsafe { mem::zeroed() };
+        let mut returned = 0;
+        let size = mem::size_of::<TOKEN_ELEVATION>() as u32;
+        let ok = unsafe { GetTokenInformation(token.0,TokenElevation,(&mut data as *mut TOKEN_ELEVATION).cast(),size,&mut returned) } != 0;
+        (ok && returned >= size).then_some(data.TokenIsElevated != 0)
+    })();
+
+    let threads_snapshot = (|| -> io::Result<Vec<ThreadHint>> {
+        let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0) };
+        if raw == INVALID_HANDLE_VALUE { return Err(io::Error::last_os_error()); }
+        let snap = OwnedHandle(raw);
+        let mut row: THREADENTRY32 = unsafe { mem::zeroed() };
+        row.dwSize = mem::size_of::<THREADENTRY32>() as u32;
+        let mut ok = unsafe { Thread32First(snap.0,&mut row) };
+        let mut result = Vec::new();
+        loop {
+            if ok == 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) { break; }
+                return Err(err);
+            }
+            if row.dwSize >= mem::size_of::<THREADENTRY32>() as u32 && row.th32OwnerProcessID == pid {
+                result.push(ThreadHint { tid: row.th32ThreadID, base_priority_hint: row.tpBasePri });
+                if result.len() > 16384 { return Err(io::Error::other("thread snapshot limit")); }
+            }
+            row.dwSize = mem::size_of::<THREADENTRY32>() as u32;
+            ok = unsafe { Thread32Next(snap.0,&mut row) };
+        }
+        result.sort_unstable_by_key(|r| r.tid);
+        Ok(result)
+    })().ok();
+
+    let modules_snapshot = (|| -> io::Result<Vec<ModuleHint>> {
+        if pid == 0 { return Err(io::Error::other("invalid module target")); }
+        let mut raw = INVALID_HANDLE_VALUE;
+        for _ in 0..3 {
+            if !alive() { return Err(io::Error::other("process exited")); }
+            raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32,pid) };
+            if raw != INVALID_HANDLE_VALUE { break; }
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() != Some(ERROR_BAD_LENGTH as i32) { return Err(err); }
+        }
+        if raw == INVALID_HANDLE_VALUE { return Err(io::Error::other("module snapshot unavailable")); }
+        let snap = OwnedHandle(raw);
+        let mut row: MODULEENTRY32W = unsafe { mem::zeroed() };
+        row.dwSize = mem::size_of::<MODULEENTRY32W>() as u32;
+        let mut ok = unsafe { Module32FirstW(snap.0,&mut row) };
+        let mut result = Vec::new();
+        let decode = |buf: &[u16]| String::from_utf16_lossy(&buf[..buf.iter().position(|&x| x == 0).unwrap_or(buf.len())]);
+        loop {
+            if ok == 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) { break; }
+                return Err(err);
+            }
+            result.push(ModuleHint { name: decode(&row.szModule), path: decode(&row.szExePath), image_size_bytes: row.modBaseSize });
+            if result.len() > 16384 { return Err(io::Error::other("module snapshot limit")); }
+            row.dwSize = mem::size_of::<MODULEENTRY32W>() as u32;
+            ok = unsafe { Module32NextW(snap.0,&mut row) };
+        }
+        Ok(result)
+    })().ok();
+    // Discard PID-based snapshots if the original process terminated during collection.
+    if !alive() { return Err(io::Error::other("process exited during advanced inspection")); }
+    let mut unavailable = Vec::new();
+    if priority_class.is_none() { unavailable.push("priority_class"); }
+    if !affinity { unavailable.push("affinity"); }
+    if token_elevated.is_none() { unavailable.push("token_elevated"); }
+    if threads_snapshot.is_none() { unavailable.push("threads_snapshot"); }
+    if modules_snapshot.is_none() { unavailable.push("modules_snapshot"); }
+    Ok(AdvancedInspection {
+        pid, creation_100ns: filetime(c).to_string(), priority_class,
+        process_affinity_mask_hex: affinity.then(|| format!("0x{pm:x}")),
+        system_affinity_mask_hex: affinity.then(|| format!("0x{sm:x}")),
+        token_elevated, threads_snapshot, modules_snapshot, unavailable,
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn advanced_self_has_priority_and_snapshots() {
+    let a = inspect_advanced(std::process::id()).unwrap();
+    assert!(!a.creation_100ns.is_empty());
+    assert!(a.priority_class.is_some());
+    assert!(a.threads_snapshot.as_ref().is_some_and(|x| !x.is_empty()));
+    assert!(a.modules_snapshot.as_ref().is_some_and(|x| !x.is_empty()));
+    assert!(a.token_elevated.is_some());
+}

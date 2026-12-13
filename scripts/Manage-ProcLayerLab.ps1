@@ -10,7 +10,7 @@ if (-not [Environment]::Is64BitProcess -or [Runtime.InteropServices.RuntimeInfor
     throw 'Run in 64-bit PowerShell on Windows x64.'
 }
 $key = 'HKCU:\Software\ProcLayer\Lab'
-$name = 'EnableProcessAlpha1'
+$name = 'EnableProcessAlpha2'
 function Get-LabGate {
     try {
         $k = Get-Item -LiteralPath $key -ErrorAction Stop
@@ -22,14 +22,14 @@ function Get-Discovery {
     & (Join-Path $PSScriptRoot 'Get-TaskManagerProfile.ps1') | ConvertFrom-Json
 }
 function Assert-Profile($p) {
-    if ($null -eq $p -or $p.schema -ne 1 -or $p.release -cne '0.2.0-alpha.1' -or
+    if ($null -eq $p -or $p.schema -ne 1 -or $p.release -cne '0.2.0-alpha.2' -or
         $p.architecture -cne 'x64' -or $p.evidence -cne 'experimental' -or
         $p.os_build -isnot [string] -or $p.os_build -notmatch '^\d{5}$' -or
         [int]$p.os_build -lt 22000 -or
         $p.exactVersion -isnot [string] -or $p.exactVersion -notmatch '^\d{1,5}(\.\d{1,5}){3}$' -or
         $p.exactClass -isnot [string] -or [string]::IsNullOrWhiteSpace($p.exactClass) -or
         $p.exactClass.Length -ge 256 -or $p.exactClass -match '[\x00-\x1f]') {
-        throw 'Invalid experimental Process Alpha 1 profile.'
+        throw 'Invalid experimental Process Alpha 2 profile.'
     }
 }
 function Read-Profile {
@@ -49,14 +49,14 @@ function Assert-LiveMatch($p) {
 }
 switch ($Action) {
     'Status' {
-        [pscustomobject]@{ release = '0.2.0-alpha.1'; local_opt_in = (Get-LabGate); native_verified = $false
+        [pscustomobject]@{ release = '0.2.0-alpha.2'; local_opt_in = (Get-LabGate); native_verified = $false
             note = 'Registry switch only; not proof that Windhawk is enabled or a hook is active.' } | ConvertTo-Json
     }
     'Discover' {
         $d = Get-Discovery
         $rows = @($d.taskmgr | Where-Object { $_.exactVersion -and $_.exactClass })
         if ($rows.Count -ne 1) { throw 'Open exactly one accessible Task Manager window first.' }
-        $p = [pscustomobject]@{ schema = 1; release = '0.2.0-alpha.1'; architecture = 'x64'; evidence = 'experimental'
+        $p = [pscustomobject]@{ schema = 1; release = '0.2.0-alpha.2'; architecture = 'x64'; evidence = 'experimental'
             os_build = [string]$d.os_build; exactVersion = $rows[0].exactVersion; exactClass = $rows[0].exactClass }
         Assert-Profile $p
         $p | ConvertTo-Json
@@ -69,7 +69,7 @@ switch ($Action) {
     'EnableLab' {
         $p = Read-Profile
         Assert-LiveMatch $p
-        if ($PSCmdlet.ShouldProcess($key, 'Enable experimental Process Alpha 1 local opt-in')) {
+        if ($PSCmdlet.ShouldProcess($key, 'Enable experimental Process Alpha 2 local opt-in')) {
             New-Item -Path $key -Force | Out-Null
             New-ItemProperty -LiteralPath $key -Name $name -PropertyType DWord -Value 1 -Force | Out-Null
             Write-Host 'Local opt-in set. Copy exactVersion and exactClass into Windhawk, enableMenu=true, restart Task Manager.'
@@ -77,7 +77,7 @@ switch ($Action) {
         }
     }
     'SafeMode' {
-        if ($PSCmdlet.ShouldProcess($key, 'Disable Process Alpha 1 local opt-in')) {
+        if ($PSCmdlet.ShouldProcess($key, 'Disable Process Alpha 2 local opt-in')) {
             New-Item -Path $key -Force | Out-Null
             New-ItemProperty -LiteralPath $key -Name $name -PropertyType DWord -Value 0 -Force | Out-Null
             Write-Host 'Safe mode requested. Dismiss any menu/dialog, disable the mod in Windhawk, close and reopen Task Manager.'
