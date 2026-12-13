@@ -1,0 +1,14 @@
+[package]
+name = "proclayer-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "proclayer"
+path = "src/main.rs"
+
+[dependencies]
+proclayer-core = { path = "../../crates/proclayer-core" }
+serde_json.workspace = true
+tokio.workspace = true
