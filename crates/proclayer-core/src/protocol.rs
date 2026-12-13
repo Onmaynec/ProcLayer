@@ -63,6 +63,13 @@ mod tests {
         assert!(!dispatch(Request { protocol: 2, method: "ping".into() }).ok);
         assert!(dispatch(Request { protocol: 1, method: "ping".into() }).ok);
     }
+    #[test]
+    fn native_status_wire_contract() {
+        let reply = dispatch(Request { protocol: 1, method: "status".into() });
+        assert_eq!(serde_json::to_string(&reply).unwrap(), concat!(
+            "{\"protocol\":1,\"ok\":true,\"version\":\"",
+            env!("CARGO_PKG_VERSION"), "\",\"message\":\"read-only agent\"}"));
+    }
     #[tokio::test]
     async fn frame_roundtrip() {
         let (mut a, mut b) = tokio::io::duplex(64);

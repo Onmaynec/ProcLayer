@@ -96,15 +96,20 @@ pub async fn serve() -> io::Result<()> {
     let id = session()?;
     let mut pipe = create(id, &user_sid()?)?;
     eprintln!("ProcLayer agent ready (session {id}); Ctrl+C to stop");
+    let shutdown = tokio::signal::ctrl_c();
+    tokio::pin!(shutdown);
     loop {
         tokio::select! {
             result = pipe.connect() => result?,
-            result = tokio::signal::ctrl_c() => { result?; return Ok(()); }
+            result = &mut shutdown => { result?; return Ok(()); }
         }
         let mut peer = u32::MAX;
         let valid = unsafe { GetNamedPipeClientSessionId(pipe.as_raw_handle().cast(), &mut peer) } != 0 && peer == id;
         if valid {
-            let _ = timeout(DEADLINE, handle(&mut pipe)).await;
+            tokio::select! {
+                _ = timeout(DEADLINE, handle(&mut pipe)) => {},
+                result = &mut shutdown => { result?; return Ok(()); }
+            }
         }
         // Client may have closed its end before disconnect; still reset the server.
         if let Err(err) = pipe.disconnect() {
