@@ -12,6 +12,10 @@ static BOOL Wh_SetFunctionHook(void*, void*, void**) { return FALSE; }
 #include "../windhawk/proclayer-integration-lab.wh.cpp"
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "Failed: %s\n", #x); return 1; } } while (0)
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--gate") {
+        auto expected = std::string_view(argv[2]);
+        return LabAllowed() == (expected == "enabled") ? 0 : 1;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--ipc") {
         AutoHandle stop(CreateEventW(nullptr, TRUE, FALSE, nullptr));
         CHECK(static_cast<bool>(stop));
@@ -23,10 +27,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     CHECK(Endpoint(12, L"S-1-5-21-123") == L"\\\\.\\pipe\\ProcLayer.v1.12.S-1-5-21-123");
-    CHECK(ParseStatus("{\"protocol\":1,\"ok\":true,\"version\":\"0.1.0-alpha.3\",\"message\":\"read-only agent\"}") == AgentState::Online);
+    CHECK(ParseStatus("{\"protocol\":1,\"ok\":true,\"version\":\"0.1.0-alpha.4\",\"message\":\"read-only agent\"}") == AgentState::Online);
     CHECK(ParseStatus("{\"protocol\":1,\"ok\":true,\"version\":\"0.1.0-alpha.2\",\"message\":\"read-only agent\"}") == AgentState::Incompatible);
-    CHECK(ParseStatus("{\"protocol\":2,\"ok\":true,\"version\":\"0.1.0-alpha.3\",\"message\":\"read-only agent\"}") == AgentState::Incompatible);
-    CHECK(ParseStatus("{\"protocol\":1,\"ok\":false,\"version\":\"0.1.0-alpha.3\",\"message\":\"read-only agent\"}") == AgentState::Incompatible);
+    CHECK(ParseStatus("{\"protocol\":2,\"ok\":true,\"version\":\"0.1.0-alpha.4\",\"message\":\"read-only agent\"}") == AgentState::Incompatible);
+    CHECK(ParseStatus("{\"protocol\":1,\"ok\":false,\"version\":\"0.1.0-alpha.4\",\"message\":\"read-only agent\"}") == AgentState::Incompatible);
     CHECK(ParseStatus("") == AgentState::Incompatible);
     CHECK(ParseStatus(std::string(4096, 'x')) == AgentState::Incompatible);
     CHECK(!ProfileMatches(false, L"1.2.3.4", L"1.2.3.4", L"Class"));
