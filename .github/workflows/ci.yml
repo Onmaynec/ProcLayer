@@ -13,6 +13,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Validate release metadata
+        shell: python
+        run: |
+          import pathlib, re, tomllib
+          v = tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
+          assert re.fullmatch(r"\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?", v)
+          assert re.search(r"^## " + re.escape(v) + r" — ", pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8"), re.M)
       - name: Show toolchain
         run: rustc --version
       - name: Test
@@ -150,8 +157,8 @@ jobs:
           [IO.Directory]::Delete($status.path, $false)
       - uses: actions/upload-artifact@v4
         with:
-          name: ProcLayer-0.1.0-rc.1-windows-x64
+          name: ProcLayer-windows-x64-preview
           path: |
-            out/ProcLayer-0.1.0-rc.1-windows-x64.zip
+            out/ProcLayer-*-windows-x64.zip
             out/ProcLayer-0.1.0-rc.1-windows-x64.zip.sha256
           if-no-files-found: error

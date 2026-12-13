@@ -44,6 +44,10 @@ Stop the agent with Ctrl+C. It is never installed as a service.
 
 Native lab: see [alpha.2 integration and test plan](docs/integration-lab.md). Alpha.1 regression: [manual test plan](docs/testing.md). Architecture and limitations: [design](docs/architecture.md). [Roadmap](ROADMAP.md).
 
+## Releases
+
+Download versioned packages from [GitHub Releases](https://github.com/Onmaynec/ProcLayer/releases). CI and publication are automated; see [release policy](docs/releases.md). Pre-releases are experimental.
+
 ## License
 
 GPL-3.0-only. See [LICENSE](LICENSE).

@@ -1,0 +1,32 @@
+[
+  {
+    "version": "0.1.0-alpha.1",
+    "sha": "945721c91b63813a23a5f083d3a18c79eb612d20",
+    "run": 49050932679,
+    "title": "Research & Foundation"
+  },
+  {
+    "version": "0.1.0-alpha.2",
+    "sha": "6dc46d632b30472c83514053361017f6de212a32",
+    "run": 49051306197,
+    "title": "Task Manager Integration Lab"
+  },
+  {
+    "version": "0.1.0-alpha.3",
+    "sha": "3fd73748fa2d9ff3e95255c50830181a9754ad26",
+    "run": 49051828195,
+    "title": "Native Bridge & IPC"
+  },
+  {
+    "version": "0.1.0-alpha.4",
+    "sha": "da08a134dc5886d689c2d1e0cd0b4f4400592a3b",
+    "run": 49052582833,
+    "title": "Compatibility & Recovery"
+  },
+  {
+    "version": "0.1.0-rc.1",
+    "sha": "e7446d3ae7f5a37726c4179de887d9de16aeaaae",
+    "run": 49057011713,
+    "title": "Foundation Release Candidate"
+  }
+]
