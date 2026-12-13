@@ -48,3 +48,20 @@ jobs:
           } finally {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
+  native-lab:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure native tests
+        run: cmake -S native/lab -B build/native-lab -A x64
+      - name: Compile mod with Windows SDK and stub Windhawk API
+        run: cmake --build build/native-lab --config Release
+      - name: Test compatibility and shortcut predicates
+        run: ctest --test-dir build/native-lab -C Release --output-on-failure
+      - name: Parse profile discovery script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'scripts/Get-TaskManagerProfile.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count) { throw ($errors | Out-String) }
