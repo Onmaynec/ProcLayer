@@ -65,3 +65,33 @@ jobs:
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'scripts/Get-TaskManagerProfile.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count) { throw ($errors | Out-String) }
+      - name: Build Rust agent for native interoperability
+        run: cargo build --workspace --release
+      - name: Native client against real Rust agent
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD 'target\release\proclayer.exe'
+          $client = Join-Path $PWD 'build\native-lab\Release\native_lab_tests.exe'
+          function Assert-Native($state) {
+            & $client --ipc $state
+            if ($LASTEXITCODE -ne 0) { throw "Native IPC expected $state" }
+          }
+          Assert-Native offline
+          for ($cycle = 0; $cycle -lt 2; $cycle++) {
+            $p = Start-Process -FilePath $exe -ArgumentList 'agent','run' -PassThru
+            try {
+              $ready = $false
+              for ($i = 0; $i -lt 30; $i++) {
+                & $client --ipc online
+                if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+                Start-Sleep -Milliseconds 200
+              }
+              if (-not $ready) { throw 'Native client failed to connect' }
+              Start-Sleep -Milliseconds 100
+              Assert-Native online
+            } finally {
+              if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+              $p.WaitForExit()
+            }
+            Assert-Native offline
+          }
