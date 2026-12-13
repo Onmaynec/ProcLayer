@@ -95,3 +95,29 @@ jobs:
             }
             Assert-Native offline
           }
+      - name: Recovery gate and script syntax
+        shell: pwsh
+        run: |
+          Get-ChildItem scripts/*.ps1 | ForEach-Object {
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+          $client = Join-Path $PWD 'build\native-lab\Release\native_lab_tests.exe'
+          $key = 'HKCU:\Software\ProcLayer\Lab'
+          function Assert-Gate($state) {
+            & $client --gate $state
+            if ($LASTEXITCODE -ne 0) { throw "Gate expected $state" }
+          }
+          try {
+            Assert-Gate disabled
+            New-Item -Path $key -Force | Out-Null
+            New-ItemProperty -LiteralPath $key -Name EnableAlpha4 -PropertyType String -Value '1' -Force | Out-Null
+            Assert-Gate disabled
+            New-ItemProperty -LiteralPath $key -Name EnableAlpha4 -PropertyType DWord -Value 1 -Force | Out-Null
+            Assert-Gate enabled
+            & .\scripts\Manage-ProcLayerLab.ps1 -Action SafeMode
+            Assert-Gate disabled
+          } finally {
+            Remove-ItemProperty -LiteralPath $key -Name EnableAlpha4 -ErrorAction SilentlyContinue
+          }

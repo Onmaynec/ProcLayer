@@ -3,7 +3,7 @@
 // @id              proclayer-integration-lab
 // @name            ProcLayer Integration Lab
 // @description     Opt-in diagnostics menu with read-only ProcLayer Core status (Ctrl+Shift+F12).
-// @version         0.1.0-alpha.3
+// @version         0.1.0-alpha.4
 // @author          ProcLayer contributors
 // @github          https://github.com/Onmaynec/ProcLayer
 // @include         taskmgr.exe
@@ -36,6 +36,18 @@
 static std::wstring g_version;
 static std::wstring g_class;
 static std::atomic<bool> g_enabled{false};
+static std::atomic<bool> g_settingsChanged{false};
+static bool g_hookReady = false;
+
+// Missing, invalid or inaccessible values are safe mode. This is a local
+// operator-controlled recovery switch, not an authorization boundary.
+static bool LabAllowed() {
+    DWORD value = 0, size = sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\ProcLayer\\Lab",
+        L"EnableAlpha4", RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY,
+        nullptr, &value, &size) == ERROR_SUCCESS && size == sizeof(value) && value == 1;
+}
+
 static thread_local bool g_inMenu = false;
 using DispatchFn = decltype(&DispatchMessageW);
 static DispatchFn g_dispatch = nullptr;
@@ -88,7 +100,7 @@ static AgentState ParseStatus(const std::string& data) {
         body.substr(0, prefix.size()) != prefix ||
         body.substr(body.size() - suffix.size()) != suffix) return AgentState::Incompatible;
     auto version = body.substr(prefix.size(), body.size() - prefix.size() - suffix.size());
-    if (version == "0.1.0-alpha.3") return AgentState::Online;
+    if (version == "0.1.0-alpha.4") return AgentState::Online;
     return AgentState::Incompatible;
 }
 
@@ -162,7 +174,7 @@ static AgentState QueryAgent(HANDLE stop) {
 
 static PCWSTR AgentLabel(AgentState state) {
     switch (state) {
-        case AgentState::Online: return L"ProcLayer Core: connected (alpha.3)";
+        case AgentState::Online: return L"ProcLayer Core: connected (alpha.4)";
         case AgentState::Offline: return L"ProcLayer Core: unavailable / busy";
         case AgentState::Incompatible: return L"ProcLayer Core: incompatible response";
         case AgentState::Error: return L"ProcLayer Core: transport error";
@@ -173,6 +185,12 @@ static PCWSTR AgentLabel(AgentState state) {
 static DWORD WINAPI AgentWorker(LPVOID) {
     HANDLE waits[]{g_stop, g_refresh};
     while (WaitForSingleObject(g_stop, 0) == WAIT_TIMEOUT) {
+        if (!LabAllowed()) {
+            g_enabled.store(false, std::memory_order_release);
+            g_agent.store(AgentState::Unknown, std::memory_order_release);
+            Wh_Log(L"ProcLayer: safe mode observed; restart required to enable");
+            break;
+        }
         AgentState state = AgentState::Error;
         try { state = QueryAgent(g_stop); } catch (...) {}
         if (WaitForSingleObject(g_stop, 0) != WAIT_TIMEOUT) break;
@@ -200,8 +218,10 @@ static void StopWorker() {
 static bool StartWorker() {
     g_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_refresh = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!g_stop || !g_refresh) return false;
+    if (!g_stop || !g_refresh || g_settingsChanged.load() || !LabAllowed()) return false;
+    g_enabled.store(true, std::memory_order_release);
     g_worker = CreateThread(nullptr, 0, AgentWorker, nullptr, 0, nullptr);
+    if (!g_worker) g_enabled.store(false, std::memory_order_release);
     return g_worker != nullptr;
 }
 
@@ -299,7 +319,7 @@ static bool ShowMenu(HWND root) {
         EnumWindows(ProbeWindow, 0);
         Wh_Log(L"ProcLayer: diagnostic command invoked");
     } else if (command == 2 && RootMatches(root)) {
-        std::wstring message = L"ProcLayer 0.1.0-alpha.3\nTaskmgr " + g_version +
+        std::wstring message = L"ProcLayer 0.1.0-alpha.4\nTaskmgr " + g_version +
             L"\nExperimental Win32 menu. Read-only IPC; no process actions.";
         MessageBoxW(root, message.c_str(), L"ProcLayer Integration Lab", MB_OK | MB_ICONINFORMATION);
     }
@@ -322,6 +342,10 @@ BOOL Wh_ModInit() {
     g_class = ReadSetting(L"exactClass");
     const auto expected = ReadSetting(L"exactVersion");
     Wh_Log(L"ProcLayer Integration Lab: Taskmgr version=%s", g_version.c_str());
+    if (!LabAllowed()) {
+        Wh_Log(L"ProcLayer: safe mode (local opt-in absent); probe only");
+        return TRUE;
+    }
     if (!ProfileMatches(Wh_GetIntSetting(L"enableMenu") != 0, g_version, expected, g_class)) {
         Wh_Log(L"Probe only: opt-in/version/class gate not satisfied");
         return TRUE;
@@ -332,17 +356,18 @@ BOOL Wh_ModInit() {
         Wh_Log(L"ProcLayer: DispatchMessageW hook failed; disabled");
         return FALSE;
     }
-    g_enabled.store(true, std::memory_order_release);
+    g_hookReady = true;
     return TRUE;
 }
 
 void Wh_ModAfterInit() {
-    if (g_enabled.load() && !StartWorker()) Wh_Log(L"ProcLayer: Core worker unavailable");
+    if (g_hookReady && !StartWorker()) Wh_Log(L"ProcLayer: Core worker unavailable");
     EnumWindows(ProbeWindow, 0);
     Wh_Log(L"ProcLayer: %s", g_enabled.load() ? L"experimental menu enabled" : L"probe only");
 }
 
 void Wh_ModSettingsChanged() {
+    g_settingsChanged.store(true, std::memory_order_release);
     // Immutable profile data for the lifetime of the loaded module.
     // Disable immediately; restart Taskmgr to apply a new profile.
     g_enabled.store(false, std::memory_order_release);

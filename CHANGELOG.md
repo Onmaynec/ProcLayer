@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-alpha.4 — Compatibility & Recovery (unreleased)
+- Add fail-closed local alpha.4 opt-in with worker revocation and safe-mode recovery.
+- Add experimental profile discovery/validation, Doctor report and portable install/uninstall scripts.
+- Gate regression tests and manual recovery plan. No certified builds or automated Windhawk installation.
+
 ## 0.1.0-alpha.3 — Native Bridge & IPC (unreleased)
 - Connect native bridge to Rust status endpoint with same-user/session pipe naming, bounded frames and cancellable overlapped I/O.
 - Add cached status, on-demand refresh, periodic recovery and explicit worker shutdown.

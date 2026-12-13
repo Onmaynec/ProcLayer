@@ -5,7 +5,7 @@
 | 0.1.0-alpha.1 | Process snapshots, bounded read-only IPC, Windhawk probe |
 | 0.1.0-alpha.2 | Task Manager integration lab: experimental native menu; real-host validation pending |
 | 0.1.0-alpha.3 | Native bridge IPC, status cache, reconnect and cross-language smoke tests; host validation pending |
-| 0.1.0-alpha.4 | Compatibility profiles, recovery and installation |
+| 0.1.0-alpha.4 | Experimental profiles, safe-mode switch, Doctor, portable installation; live validation pending |
 | 0.2.0 | Process intelligence |
 | 0.3.0 | Studio |
 | 0.4.0–0.6.0 | Network, hardware and history |
