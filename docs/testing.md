@@ -10,3 +10,5 @@ Use a Windows 11 x64 test system, preferably a VM or a disposable session. Do no
 6. Run the same probe on an unfamiliar build; it must remain diagnostic only. Do not declare that build compatible with future hooks.
 
 Record exact commands, exit codes and any crashes; do not publish logs with private details. UI/button integration is a separate acceptance gate and has not been implemented.
+
+For a reproducible run and the evidence format, see [Windows acceptance evidence](windows-evidence.md). The SDK test host and automated IPC lifecycle tests are not real Windhawk acceptance.

@@ -9,3 +9,12 @@ target_compile_features(native_lab_tests PRIVATE cxx_std_20)
 target_compile_definitions(native_lab_tests PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00)
 target_link_libraries(native_lab_tests PRIVATE user32 version advapi32)
 add_test(NAME native_lab_tests COMMAND native_lab_tests)
+
+# Compile the original diagnostic probe separately (its entry points have the
+# same names as the integration lab). The resource belongs to the test host.
+enable_language(RC)
+add_executable(foundation_probe_tests foundation_tests.cpp foundation_test_version.rc)
+target_compile_features(foundation_probe_tests PRIVATE cxx_std_20)
+target_compile_definitions(foundation_probe_tests PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00)
+target_link_libraries(foundation_probe_tests PRIVATE user32 version)
+add_test(NAME foundation_probe_tests COMMAND foundation_probe_tests)
