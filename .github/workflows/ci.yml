@@ -44,24 +44,64 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $advanced.pid -ne $PID -or -not $advanced.creation_100ns -or -not $advanced.priority_class) { throw 'Advanced inspector failed' }
           & .\target\release\proclayer.exe process find pwsh --json | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: IPC smoke (Windows)
+      - name: IPC restart and exclusive endpoint smoke (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $false
           $exe = Join-Path $PWD 'target\release\proclayer.exe'
-          $p = Start-Process -FilePath $exe -ArgumentList 'agent','run' -PassThru
-          try {
-            $ready = $false
-            for ($i = 0; $i -lt 20; $i++) {
-              & $exe ping
-              if ($LASTEXITCODE -eq 0) { $ready = $true; break }
-              Start-Sleep -Milliseconds 250
+          $version = (& $exe version --json | ConvertFrom-Json).version
+          if ($LASTEXITCODE -ne 0 -or -not $version) { throw 'Version query failed' }
+          function Assert-Offline {
+            & $exe status --json 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 0) { throw 'Unexpected reachable agent while offline' }
+          }
+          Assert-Offline
+          for ($cycle = 0; $cycle -lt 2; $cycle++) {
+            $p = Start-Process -FilePath $exe -ArgumentList 'agent','run' -PassThru
+            try {
+              $ready = $false
+              for ($i = 0; $i -lt 30; $i++) {
+                if ($p.HasExited) { throw 'Agent exited during startup' }
+                $pong = & $exe ping --json 2>$null
+                if ($LASTEXITCODE -eq 0) {
+                  $reply = $pong | ConvertFrom-Json
+                  if ($reply.ok -and $reply.protocol -eq 1 -and $reply.version -eq $version -and $reply.message -eq 'pong') {
+                    $ready = $true
+                    break
+                  }
+                }
+                Start-Sleep -Milliseconds 200
+              }
+              if (-not $ready -or $p.HasExited) { throw 'Agent did not respond' }
+              # Duplicate instance must exit and must not steal the endpoint.
+              $duplicate = Start-Process -FilePath $exe -ArgumentList 'agent','run' -PassThru
+              try {
+                if (-not $duplicate.WaitForExit(5000)) { throw 'Second agent did not exit' }
+                if ($duplicate.ExitCode -eq 0) { throw 'Second agent unexpectedly succeeded' }
+              } finally {
+                if (-not $duplicate.HasExited) {
+                  $duplicate.Kill()
+                  if (-not $duplicate.WaitForExit(5000)) { throw 'Duplicate cleanup failed' }
+                }
+                $duplicate.Dispose()
+              }
+              for ($i = 0; $i -lt 3; $i++) {
+                $status = & $exe status --json | ConvertFrom-Json
+                if ($LASTEXITCODE -ne 0 -or -not $status.ok -or $status.protocol -ne 1 -or
+                    $status.version -ne $version -or $status.message -ne 'read-only agent') {
+                  throw 'Status failed after second agent attempt'
+                }
+              }
+            } finally {
+              # Hosted runner cleanup, not a real operator Ctrl+C acceptance test.
+              if (-not $p.HasExited) {
+                $p.Kill()
+                if (-not $p.WaitForExit(5000)) { throw 'Agent cleanup failed' }
+              }
+              $p.Dispose()
             }
-            if (-not $ready) { throw 'Agent did not respond' }
-            & $exe status --json
-            if ($LASTEXITCODE -ne 0) { throw 'Status failed' }
-          } finally {
-            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            Assert-Offline
           }
   native-lab:
     runs-on: windows-latest
@@ -82,9 +122,9 @@ jobs:
         run: python -m py_compile scripts/Plan-Releases.py scripts/Build-Release.py
       - name: Configure native tests
         run: cmake -S native/lab -B build/native-lab -A x64
-      - name: Compile mod with Windows SDK and stub Windhawk API
+      - name: Compile both mods with Windows SDK and stub Windhawk API
         run: cmake --build build/native-lab --config Release
-      - name: Test compatibility and shortcut predicates
+      - name: Test foundation probe, compatibility and shortcut predicates
         run: ctest --test-dir build/native-lab -C Release --output-on-failure
       - name: Parse profile discovery script
         shell: pwsh

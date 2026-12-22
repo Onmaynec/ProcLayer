@@ -6,7 +6,7 @@ or renders in the native Task Manager. Do not close either issue based only on C
 
 ## Repeatable preflight
 
-On a disposable Windows 11 x64 VM, from the repository root, using a normal
+On a disposable Windows 11 x64 VM, from the repository root, using 64-bit PowerShell 7 and a normal
 (non-elevated) user account:
 
 ```powershell
@@ -16,7 +16,7 @@ cargo build --workspace --release
 .\scripts\Collect-WindowsEvidence.ps1 -Stage Alpha2 -OutputDirectory .\local-evidence\alpha2
 ```
 
-The script writes local JSON with OS and Taskmgr discovery, command exit codes,
+The script requires a 64-bit Windows 11 client (not Windows Server). It writes a timestamped local JSON with OS and Taskmgr discovery, executable and source SHA-256 hashes, command exit codes,
 and an explicit **NOT VERIFIED** status. It does **not** install Windhawk, start
 the IPC server or activate hooks. Command outputs and machine details may be
 sensitive; inspect before sharing. Keep evidence outside commits.
@@ -75,3 +75,7 @@ compatible build may only be identified after real host verification.
 
 Both issues stay open until their acceptance evidence exists. A CI green
 result or a preflight JSON file does not substitute for the manual gates.
+
+## Automatic regression coverage
+
+GitHub Actions runs the original foundation probe in a synthetic SDK test executable with a known file version; no injection or actual Windhawk lifecycle is simulated. The Windows Rust tests exercise the actual named pipe loop with an isolated endpoint, exclusive server ownership, several ping/status requests, unsupported method rejection, shutdown with an incomplete request, and restart. The Windows CLI smoke launches the real executable twice, tests rejection of a competing instance, then cleans up its own processes and verifies offline status. Forced cleanup in hosted CI is not proof that a normal user Ctrl+C, actual Windows 11 Task Manager, or Windhawk unload succeeded. Preserve that distinction in any report.

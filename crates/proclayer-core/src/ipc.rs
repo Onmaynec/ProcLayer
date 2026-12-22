@@ -60,7 +60,7 @@ fn endpoint(id: u32, sid: &str) -> String {
     format!(r"\\.\pipe\ProcLayer.v1.{id}.{sid}")
 }
 
-fn create(id: u32, sid: &str) -> io::Result<NamedPipeServer> {
+fn create(path: &str, sid: &str) -> io::Result<NamedPipeServer> {
     // Explicit user-only DACL, with local-only transport and session check below.
     let sddl: Vec<u16> = format!("D:P(A;;GA;;;{sid})").encode_utf16().chain([0]).collect();
     let mut raw = ptr::null_mut();
@@ -76,7 +76,7 @@ fn create(id: u32, sid: &str) -> io::Result<NamedPipeServer> {
     // SECURITY_ATTRIBUTES and descriptor remain valid for the synchronous creation call.
     unsafe {
         ServerOptions::new().first_pipe_instance(true).reject_remote_clients(true).max_instances(1)
-            .create_with_security_attributes_raw(endpoint(id, sid), (&mut attrs as *mut SECURITY_ATTRIBUTES).cast())
+            .create_with_security_attributes_raw(path, (&mut attrs as *mut SECURITY_ATTRIBUTES).cast())
     }
 }
 
@@ -94,9 +94,18 @@ async fn handle(pipe: &mut NamedPipeServer) -> io::Result<()> {
 
 pub async fn serve() -> io::Result<()> {
     let id = session()?;
-    let mut pipe = create(id, &user_sid()?)?;
+    let sid = user_sid()?;
+    let pipe = create(&endpoint(id, &sid), &sid)?;
     eprintln!("ProcLayer agent ready (session {id}); Ctrl+C to stop");
-    let shutdown = tokio::signal::ctrl_c();
+    serve_until(pipe, id, tokio::signal::ctrl_c()).await
+}
+
+// Keep the production connection loop identical in the isolated lifecycle test.
+async fn serve_until(
+    mut pipe: NamedPipeServer,
+    id: u32,
+    shutdown: impl std::future::Future<Output = io::Result<()>>,
+) -> io::Result<()> {
     tokio::pin!(shutdown);
     loop {
         tokio::select! {
@@ -122,10 +131,14 @@ pub async fn serve() -> io::Result<()> {
 pub async fn request(method: &str) -> io::Result<Response> {
     let id = session()?;
     let path = endpoint(id, &user_sid()?);
+    request_at(id, &path, method).await
+}
+
+async fn open_client(path: &str) -> io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
     // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION: never permit impersonation.
-    let mut pipe = timeout(DEADLINE, async {
+    timeout(DEADLINE, async {
         loop {
-            match ClientOptions::new().security_qos_flags(0x0011_0000).open(&path) {
+            match ClientOptions::new().security_qos_flags(0x0011_0000).open(path) {
                 Ok(pipe) => break Ok(pipe),
                 // ERROR_PIPE_BUSY: the previous connection may still be resetting.
                 Err(err) if err.raw_os_error() == Some(231) => {
@@ -134,7 +147,11 @@ pub async fn request(method: &str) -> io::Result<Response> {
                 Err(err) => break Err(err),
             }
         }
-    }).await.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "IPC connect deadline exceeded"))??;
+    }).await.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "IPC connect deadline exceeded"))?
+}
+
+async fn request_at(id: u32, path: &str, method: &str) -> io::Result<Response> {
+    let mut pipe = open_client(path).await?;
     let mut peer = u32::MAX;
     if unsafe { GetNamedPipeServerSessionId(pipe.as_raw_handle().cast(), &mut peer) } == 0 || peer != id {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "unexpected server session"));
@@ -151,4 +168,51 @@ pub async fn request(method: &str) -> io::Result<Response> {
         }
         Ok(response)
     }).await.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "IPC deadline exceeded"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn isolated_pipe_lifecycle() {
+        let id = session().unwrap();
+        let sid = user_sid().unwrap();
+        // Never bind the production endpoint in a unit test: a real agent may
+        // already be running on the developer's machine.
+        let path = format!("{}-test-{}", endpoint(id, &sid), std::process::id());
+
+        for _ in 0..2 {
+            assert!(request_at(id, &path, "status").await.is_err());
+            let server = create(&path, &sid).unwrap();
+            assert!(create(&path, &sid).is_err(), "second server acquired endpoint");
+            let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+            let task = tokio::spawn(serve_until(server, id, async move {
+                stop_rx.await.map_err(io::Error::other)
+            }));
+
+            for _ in 0..3 {
+                let pong = request_at(id, &path, "ping").await.unwrap();
+                assert!(pong.ok);
+                assert_eq!(pong.protocol, protocol::VERSION);
+                assert_eq!(pong.message, "pong");
+                let status = request_at(id, &path, "status").await.unwrap();
+                assert!(status.ok);
+                assert_eq!(status.version, env!("CARGO_PKG_VERSION"));
+                assert_eq!(status.message, "read-only agent");
+            }
+            let unsupported = request_at(id, &path, "unknown").await.unwrap();
+            assert!(!unsupported.ok);
+
+            // Keep a connected peer open with an incomplete frame. Shutdown
+            // must not require receiving a complete request or an ACK.
+            let mut stalled = open_client(&path).await.unwrap();
+            stalled.write_all(&[1, 0]).await.unwrap();
+            stop_tx.send(()).unwrap();
+            timeout(Duration::from_secs(5), task).await.unwrap().unwrap().unwrap();
+            drop(stalled);
+            assert!(request_at(id, &path, "status").await.is_err());
+        }
+    }
 }

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
+#requires -Version 7.0
 # Evidence gathering only: never installs or enables Windhawk and never certifies a build.
 [CmdletBinding()]
 param(
@@ -9,12 +10,19 @@ param(
     [string]$Executable = (Join-Path $PSScriptRoot '..\target\release\proclayer.exe')
 )
 $ErrorActionPreference = 'Stop'
+# Keep non-zero native exit codes available for the evidence record.
+$PSNativeCommandUseErrorActionPreference = $false
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     throw 'Requires Windows 11 x64.'
 }
-if (-not [Environment]::Is64BitOperatingSystem -or
-    [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
+if (-not [Environment]::Is64BitProcess -or
+    [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64' -or
+    [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64') {
     throw 'Requires Windows x64.'
+}
+$os = Get-CimInstance Win32_OperatingSystem
+if ([int]$os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000) {
+    throw 'Windows 11 client build 22000 or newer required; server CI is not host acceptance.'
 }
 $folder = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $folder -Force | Out-Null
@@ -28,19 +36,25 @@ $record = [ordered]@{
     windhawk_compilation = 'NOT TESTED'
     native_menu = 'NOT TESTED'
     safe_unload = 'NOT TESTED'
-    os = $null
+    os = [ordered]@{ build = $os.BuildNumber; architecture = $os.OSArchitecture; caption = $os.Caption }
+    executable_sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    source_sha256 = [ordered]@{}
     taskmgr = $null
     windhawk_version = 'RECORD MANUALLY'
     commands = @()
     manual_checks = @()
 }
 try {
-    $os = Get-CimInstance Win32_OperatingSystem
-    $record.os = [ordered]@{ build = $os.BuildNumber; architecture = $os.OSArchitecture; caption = $os.Caption }
-    if ([int]$os.BuildNumber -lt 22000) { throw 'Windows 11 build 22000 or newer required.' }
     $record.taskmgr = (& (Join-Path $PSScriptRoot 'Get-TaskManagerProfile.ps1') | ConvertFrom-Json)
 } catch {
     $record.manual_checks += "OS/profile discovery failed: $($_.Exception.Message)"
+}
+$repo = Split-Path $PSScriptRoot -Parent
+foreach ($source in @('native\windhawk\proclayer-foundation.wh.cpp', 'native\windhawk\proclayer-integration-lab.wh.cpp')) {
+    $sourcePath = Join-Path $repo $source
+    if (Test-Path -LiteralPath $sourcePath -PathType Leaf) {
+        $record.source_sha256[$source] = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash
+    }
 }
 function Invoke-Recorded([string]$Name, [string[]]$Arguments) {
     $output = (& $exe @Arguments 2>&1 | Out-String)
@@ -48,7 +62,7 @@ function Invoke-Recorded([string]$Name, [string[]]$Arguments) {
     $record.commands += [ordered]@{ command = "proclayer $($Arguments -join ' ')"; exit_code = $exit; output = $output.Trim() }
     if ($exit -ne 0) { $record.manual_checks += "$Name returned exit code $exit." }
 }
-Invoke-Recorded 'Version' @('version')
+Invoke-Recorded 'Version' @('version','--json')
 Invoke-Recorded 'Doctor' @('doctor')
 Invoke-Recorded 'Process list' @('process','list','--json')
 # Deliberately do not start an agent; avoid disturbing an existing user session.
@@ -68,7 +82,8 @@ if ($Stage -eq 'Alpha2') {
         'Record a negative result if DispatchMessageW never receives the shortcut. Do not claim compatibility.'
     )
 }
-$path = Join-Path $folder ("$($Stage.ToLowerInvariant())-evidence.json")
+$stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ')
+$path = Join-Path $folder ("$($Stage.ToLowerInvariant())-$stamp-evidence.json")
 $record | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $path -Encoding UTF8
 Write-Output "Preliminary evidence recorded: $path"
 Write-Output 'Manual Windhawk and Task Manager verification remains REQUIRED.'

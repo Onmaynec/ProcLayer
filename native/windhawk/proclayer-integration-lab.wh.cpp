@@ -315,13 +315,19 @@ static bool ShowMenu(HWND root) {
         menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
         pt.x, pt.y, root, nullptr));
     DestroyMenu(menu);
-    if (g_settingsChanged.load(std::memory_order_acquire) || !g_enabled.load(std::memory_order_acquire) || !LabAllowed()) return true;
+    // Modal menu dispatch may have changed focus, ownership or settings.
+    // Revalidate the original root before ALL commands; cancellation does
+    // not need a further registry lookup. Never enumerate desktop windows
+    // from the host UI thread in response to the diagnostics command.
+    if (!command || g_settingsChanged.load(std::memory_order_acquire) ||
+        !g_enabled.load(std::memory_order_acquire) || !RootMatches(root) ||
+        !LabAllowed()) return true;
     if (command == 3) {
         if (g_refresh) SetEvent(g_refresh);
     } else if (command == 1) {
-        EnumWindows(ProbeWindow, 0);
-        Wh_Log(L"ProcLayer: diagnostic command invoked");
-    } else if (command == 2 && RootMatches(root)) {
+        Wh_Log(L"ProcLayer: diagnostic command invoked; class=%s version=%s",
+               g_class.c_str(), g_version.c_str());
+    } else if (command == 2) {
         std::wstring message = L"ProcLayer 0.2.0-alpha.2\nTaskmgr " + g_version +
             L"\nExperimental Win32 menu. Read-only IPC; no process actions.";
         MessageBoxW(root, message.c_str(), L"ProcLayer Integration Lab", MB_OK | MB_ICONINFORMATION);
