@@ -79,6 +79,7 @@ jobs:
               try {
                 if (-not $duplicate.WaitForExit(5000)) { throw 'Second agent did not exit' }
                 if ($duplicate.ExitCode -eq 0) { throw 'Second agent unexpectedly succeeded' }
+                Write-Host "Second agent refused (exit $($duplicate.ExitCode))"
               } finally {
                 if (-not $duplicate.HasExited) {
                   $duplicate.Kill()
@@ -102,7 +103,11 @@ jobs:
               $p.Dispose()
             }
             Assert-Offline
+            Write-Host "IPC cycle $($cycle + 1): ping/status, duplicate rejection and offline verified"
           }
+          # Assert-Offline intentionally leaves LASTEXITCODE nonzero. All checks
+          # above have passed or thrown, so report the smoke's own exit code.
+          exit 0
   native-lab:
     runs-on: windows-latest
     steps:
