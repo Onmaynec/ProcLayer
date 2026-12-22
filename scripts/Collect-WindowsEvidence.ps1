@@ -9,7 +9,7 @@ param(
     [string]$Executable = (Join-Path $PSScriptRoot '..\target\release\proclayer.exe')
 )
 $ErrorActionPreference = 'Stop'
-if (-not $IsWindows -and $PSVersionTable.PSEdition -eq 'Core') {
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     throw 'Requires Windows 11 x64.'
 }
 if (-not [Environment]::Is64BitOperatingSystem -or
@@ -43,7 +43,7 @@ try {
     $record.manual_checks += "OS/profile discovery failed: $($_.Exception.Message)"
 }
 function Invoke-Recorded([string]$Name, [string[]]$Arguments) {
-    $output = & $exe @Arguments 2>&1 | Out-String
+    $output = (& $exe @Arguments 2>&1 | Out-String)
     $exit = $LASTEXITCODE
     $record.commands += [ordered]@{ command = "proclayer $($Arguments -join ' ')"; exit_code = $exit; output = $output.Trim() }
     if ($exit -ne 0) { $record.manual_checks += "$Name returned exit code $exit." }
